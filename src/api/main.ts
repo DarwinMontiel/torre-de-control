@@ -5,11 +5,11 @@
  *   node src/api/main.ts         (Node 24 ejecuta TypeScript de forma nativa, ADR-0001)
  */
 import { Redis } from 'ioredis';
-import pg from 'pg';
 import { simuladorMacondo } from '../dominio/simulador.ts';
 import { CatalogoEnMemoria, EstadoVivoEnMemoria, EventosEnMemoria, IncidentesEnMemoria } from './adaptadores/memoria.ts';
 import { BuzonAvisos, NotificadorCorreoSimulado, NotificadorWebhook } from './adaptadores/notificadores.ts';
 import { leerMigraciones, migrar } from './adaptadores/postgres/migrador.ts';
+import { crearPool } from './adaptadores/postgres/pool.ts';
 import { CatalogoPg, EventosPg, IncidentesPg } from './adaptadores/postgres/repositorios.ts';
 import { FuenteColasManagement, FuenteColasSimulada, inyectorDeSimulacion } from './adaptadores/rabbitmq.ts';
 import { EstadoVivoRedis } from './adaptadores/redis.ts';
@@ -53,7 +53,7 @@ async function principal(): Promise<void> {
     eventos: EventosPg | EventosEnMemoria;
   };
   if (config.almacen === 'postgres') {
-    const pool = new pg.Pool({ connectionString: config.databaseUrl, max: 10 });
+    const pool = crearPool(config.databaseUrl, 10, (m) => console.error(m));
     cierres.push(() => pool.end());
     await migrar(pool, await leerMigraciones(), (m) => console.info(m));
     repos = { catalogo: new CatalogoPg(pool), incidentes: new IncidentesPg(pool), eventos: new EventosPg(pool) };

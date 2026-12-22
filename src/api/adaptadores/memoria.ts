@@ -139,6 +139,11 @@ export class IncidentesEnMemoria implements RepositorioIncidentes {
       const nueva = copia(a);
       // Igual que en PostgreSQL: un reconocimiento concurrente no se pierde.
       if (previa?.estado === 'reconocida' && nueva.estado === 'activa') nueva.estado = 'reconocida';
+      // «resuelta» es definitiva: un reconocimiento que llega tarde no reabre la alerta.
+      if (previa?.estado === 'resuelta') {
+        nueva.estado = 'resuelta';
+        nueva.resueltaEn ??= previa.resueltaEn;
+      }
       nueva.reconocidaEn ??= previa?.reconocidaEn ?? null;
       nueva.reconocidaPor ??= previa?.reconocidaPor ?? null;
       this.#alertas.set(a.id, nueva);

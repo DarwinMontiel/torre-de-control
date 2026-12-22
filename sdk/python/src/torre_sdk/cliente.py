@@ -8,6 +8,7 @@ se propagan, útil en pruebas de humo de un despliegue.
 
 from __future__ import annotations
 
+import http.client
 import json
 import logging
 import threading
@@ -24,6 +25,7 @@ from torre_sdk.modelos import Evento, Latido, TipoEvento
 log = logging.getLogger("torre_sdk")
 
 MAX_LOTE = 100
+_DATOS_INVALIDOS = frozenset({400, 422})
 
 
 class ErrorTorre(Exception):
@@ -107,17 +109,46 @@ class ClienteTorre:
                 else:
                     self._post("/api/v1/eventos/lote", {"eventos": [e.a_json() for e in lote]})
             except ErrorTorre as e:
-                self._fallo(f"Eventos en espera ({self.eventos_pendientes}): {e}", e)
-                return False
+                if e.estado_http not in _DATOS_INVALIDOS:
+                    self._fallo(f"Eventos en espera ({self.eventos_pendientes}): {e}", e)
+                    return False
+                # La torre rechaza el contenido: reenviarlo siempre fallaría y bloquearía a los
+                # que vienen detrás. Se descarta solo el evento inválido.
+                if not self._reenviar_uno_a_uno(lote, e):
+                    return False
+                continue
             # Se quitan solo los eventos de este lote que siguen al frente: otro hilo pudo
             # enviarlos ya (el reenvío es idempotente por id) o el búfer pudo descartarlos por
             # tamaño. Quitar «len(lote)» a ciegas borraría eventos que nunca salieron.
-            enviados = {e.id for e in lote}
-            with self._candado:
-                while self._pendientes and self._pendientes[0].id in enviados:
-                    self._pendientes.popleft()
+            self._quitar({e.id for e in lote})
 
     # --- Interno -----------------------------------------------------------------
+
+    def _quitar(self, ids: set[str]) -> None:
+        with self._candado:
+            while self._pendientes and self._pendientes[0].id in ids:
+                self._pendientes.popleft()
+
+    def _reenviar_uno_a_uno(self, lote: list[Evento], rechazo: ErrorTorre) -> bool:
+        """Envía por separado un lote rechazado y descarta solo los eventos inválidos.
+
+        Devuelve ``False`` si la torre dejó de responder a mitad: lo que falta sigue pendiente.
+        """
+        for evento in lote:
+            error: ErrorTorre | None = rechazo
+            if len(lote) > 1:
+                try:
+                    self._post("/api/v1/eventos", evento.a_json())
+                    error = None
+                except ErrorTorre as e:
+                    if e.estado_http not in _DATOS_INVALIDOS:
+                        self._fallo(f"Eventos en espera ({self.eventos_pendientes}): {e}", e)
+                        return False
+                    error = e
+            self._quitar({evento.id})
+            if error is not None:
+                self._fallo(f"Evento {evento.id} descartado, la torre lo rechaza: {error}", error)
+        return True
 
     def _fallo(self, mensaje: str, error: ErrorTorre) -> None:
         if self._estricto:
@@ -135,7 +166,9 @@ class ClienteTorre:
             try:
                 with urllib.request.urlopen(peticion, timeout=self._timeout) as r:  # noqa: S310
                     texto = r.read().decode("utf-8") or "{}"
-                    resultado: dict[str, Any] = json.loads(texto)
+                    resultado = json.loads(texto)
+                    if not isinstance(resultado, dict):
+                        raise ErrorTorre(f"respuesta inesperada de {self._base}")
                     return resultado
             except urllib.error.HTTPError as e:
                 mensaje = _mensaje_de(e)
@@ -145,6 +178,9 @@ class ClienteTorre:
                     raise ultimo from e
             except (urllib.error.URLError, TimeoutError, OSError) as e:
                 ultimo = ErrorTorre(f"sin conexión con {self._base}: {e}")
+            except (http.client.HTTPException, ValueError) as e:
+                # Respuesta cortada o que no es JSON (p. ej. el HTML de un proxy).
+                ultimo = ErrorTorre(f"respuesta ilegible de {self._base}: {type(e).__name__}")
             if intento < self._reintentos:
                 self._dormir(self._espera * (2**intento))
         assert ultimo is not None  # noqa: S101 - el bucle siempre asigna antes de salir

@@ -3,6 +3,22 @@
 Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y
 [SemVer](https://semver.org/lang/es/).
 
+## [Sin publicar]
+
+### Corregido
+
+- La torre se caía por completo si PostgreSQL se reiniciaba o cortaba una conexión. Ahora lo
+  registra, descarta la conexión y sigue.
+- Un bot detenido de forma ordenada pasaba a «nunca visto» al expirar su latido (6 h) y abría una
+  alerta falsa. Las paradas ordenadas ya no expiran.
+- Un webhook caído retrasaba el tablero unos 10 s por alerta y podía agotar el candado de líder. Los
+  avisos salen en paralelo y después de publicar la foto.
+- Un reconocimiento que llegaba justo después de la resolución reabría la alerta.
+- SDK: un evento que la torre rechaza (400) bloqueaba para siempre a los siguientes; una respuesta
+  que no es JSON tumbaba al bot; `latido_desde_colmena` adapta los `worker_id` con mayúsculas de
+  Windows, que la torre rechazaba; y `iniciar()` después de `detener()` seguía anunciando la parada.
+- Dependencias de desarrollo con vulnerabilidades (`cross-spawn`, `minimatch`).
+
 ## [1.0.0] - 2026-11-13
 
 Primera versión pública.

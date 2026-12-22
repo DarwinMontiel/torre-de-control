@@ -242,9 +242,12 @@ export class IncidentesPg implements RepositorioIncidentes {
            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
            ON CONFLICT (id) DO UPDATE SET
              severidad = EXCLUDED.severidad, titulo = EXCLUDED.titulo, detalle = EXCLUDED.detalle,
-             valor = EXCLUDED.valor, actualizada_en = EXCLUDED.actualizada_en, resuelta_en = EXCLUDED.resuelta_en,
-             -- Un reconocimiento concurrente no se pierde si el vigía escribe con una copia vieja.
-             estado = CASE WHEN incidentes.estado = 'reconocida' AND EXCLUDED.estado = 'activa'
+             valor = EXCLUDED.valor, actualizada_en = EXCLUDED.actualizada_en,
+             resuelta_en = COALESCE(EXCLUDED.resuelta_en, incidentes.resuelta_en),
+             -- «resuelta» es definitiva: un reconocimiento que llega tarde no reabre la alerta.
+             -- Y un reconocimiento concurrente no se pierde si el vigía escribe con una copia vieja.
+             estado = CASE WHEN incidentes.estado = 'resuelta' THEN incidentes.estado
+                           WHEN incidentes.estado = 'reconocida' AND EXCLUDED.estado = 'activa'
                            THEN incidentes.estado ELSE EXCLUDED.estado END,
              reconocida_en = COALESCE(EXCLUDED.reconocida_en, incidentes.reconocida_en),
              reconocida_por = COALESCE(EXCLUDED.reconocida_por, incidentes.reconocida_por)`,
@@ -268,7 +271,8 @@ export class IncidentesPg implements RepositorioIncidentes {
       }
       await cliente.query('COMMIT');
     } catch (e) {
-      await cliente.query('ROLLBACK');
+      // Si se cortó la conexión, el servidor ya deshizo la transacción: importa el error original.
+      await cliente.query('ROLLBACK').catch(() => undefined);
       if (esDuplicado(e)) throw new ErrorConflicto('Ya existe una alerta vigente con esa clave.', { cause: e });
       throw e;
     } finally {

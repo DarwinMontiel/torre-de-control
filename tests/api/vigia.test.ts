@@ -84,6 +84,28 @@ describe('Vigia', () => {
     expect(b.log.mensajes).toContain('webhook caído');
   });
 
+  it('un canal lento no retrasa el tablero y los avisos salen en paralelo', async () => {
+    let liberar = () => {};
+    const espera = new Promise<void>((ok) => (liberar = ok));
+    const enviados: string[] = [];
+    const lento: Notificador = {
+      canal: 'webhook',
+      enviar: async (a) => {
+        enviados.push(a.asunto);
+        await espera;
+      },
+    };
+    const b = armarBanco({ notificadores: [lento] });
+    const publicada = new Promise<void>((ok) => {
+      void b.estado.suscribir((m) => m.tipo === 'instantanea' && ok());
+    });
+    const ciclo = b.vigia.ciclo(); // sin latidos: caen los dos servidores
+    await publicada; // el tablero ya tiene la foto aunque el webhook no responda
+    await vi.waitFor(() => expect(enviados).toHaveLength(2));
+    liberar();
+    await ciclo;
+  });
+
   it('una réplica que no es líder no evalúa ni publica', async () => {
     const b = armarBanco();
     await b.estado.tomarLiderazgo('otro-nodo', 60_000);

@@ -69,7 +69,7 @@ export async function migrar(
       log(`Migración aplicada: ${m.version}`);
       nuevas.push(m.version);
     } catch (error) {
-      await cliente.query('ROLLBACK');
+      await cliente.query('ROLLBACK').catch(() => undefined);
       throw new ErrorMigracion(`Falló la migración ${m.version}: ${(error as Error).message}`, { cause: error });
     } finally {
       cliente.release();

@@ -27,7 +27,7 @@ La torre es una sola aplicación Node con dos papeles:
 1. **API** (todas las réplicas): recibe latidos y eventos de los bots, administra el catálogo,
    expone alertas y reparte por WebSocket lo que llega por pub/sub de Redis.
 2. **Vigía** (solo la réplica que tiene el candado de líder en Redis): cada `TORRE_INTERVALO_VIGIA_MS`
-   lee las colas, evalúa las reglas, concilia alertas, envía avisos y publica la instantánea.
+   lee las colas, evalúa las reglas, concilia alertas, publica la instantánea y envía avisos.
 
 ## Capas
 
@@ -84,8 +84,8 @@ sequenceDiagram
         V->>R: últimos latidos
         V->>V: evaluarReglas → hallazgo servidor_caido
         V->>PG: vigentes() / guardar(abiertas, resueltas…)
-        V->>V: avisos (webhook, correo)
         V->>R: PUBLISH torre:eventos {alerta abierta}, {instantánea}
+        V->>V: avisos (webhook, correo), en paralelo
         R-->>API: mensaje
         API-->>T: WebSocket
     end

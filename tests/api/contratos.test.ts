@@ -147,6 +147,14 @@ describe.each(implementaciones)('contrato de repositorios · %s', (_nombre, crea
       expect((await r.incidentes.vigentes()).map((a) => a.id)).toEqual([UUID(2)]);
     });
 
+    it('un reconocimiento que llega tarde no reabre una alerta resuelta', async () => {
+      await r.incidentes.guardar([alerta({ id: UUID(1) })]);
+      await r.incidentes.guardar([alerta({ id: UUID(1), estado: 'resuelta', resueltaEn: en(20) })]);
+      await r.incidentes.guardar([alerta({ id: UUID(1), estado: 'reconocida', reconocidaPor: 'Rebeca', reconocidaEn: en(21) })]);
+      expect(await r.incidentes.obtener(UUID(1))).toMatchObject({ estado: 'resuelta', resueltaEn: en(20) });
+      expect(await r.incidentes.vigentes()).toEqual([]);
+    });
+
     it('no pierde un reconocimiento si el vigía escribe con una copia vieja', async () => {
       await r.incidentes.guardar([alerta({ id: UUID(1) })]);
       await r.incidentes.guardar([alerta({ id: UUID(1), estado: 'reconocida', reconocidaPor: 'Rebeca', reconocidaEn: en(10) })]);

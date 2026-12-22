@@ -13,6 +13,7 @@ import { Redis } from 'ioredis';
 import pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { leerMigraciones, migrar } from '../../src/api/adaptadores/postgres/migrador.ts';
+import { crearPool } from '../../src/api/adaptadores/postgres/pool.ts';
 import { CatalogoPg, EventosPg, IncidentesPg } from '../../src/api/adaptadores/postgres/repositorios.ts';
 import { FuenteColasManagement } from '../../src/api/adaptadores/rabbitmq.ts';
 import { CLAVES, EstadoVivoRedis } from '../../src/api/adaptadores/redis.ts';
@@ -28,6 +29,7 @@ const UUID = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0
 
 describe('PostgreSQL real', () => {
   let pool: pg.Pool;
+  const perdidas: string[] = [];
 
   beforeAll(async () => {
     const admin = new pg.Pool({ connectionString: DATABASE_URL, max: 1 });
@@ -36,7 +38,7 @@ describe('PostgreSQL real', () => {
     await admin.end();
     const url = new URL(DATABASE_URL);
     url.pathname = `/${BASE_PRUEBAS}`;
-    pool = new pg.Pool({ connectionString: url.toString(), max: 4 });
+    pool = crearPool(url.toString(), 4, (m) => perdidas.push(m));
   });
   afterAll(async () => {
     await pool.end();
@@ -46,6 +48,24 @@ describe('PostgreSQL real', () => {
     const migraciones = await leerMigraciones();
     expect(await migrar(pool, migraciones)).toHaveLength(migraciones.length);
     expect(await migrar(pool, migraciones)).toEqual([]);
+  });
+
+  it('sobrevive a que PostgreSQL corte las conexiones, en reposo y a mitad de una transacción', async () => {
+    const cortar = async () => {
+      const admin = new pg.Pool({ connectionString: DATABASE_URL, max: 1 });
+      await admin.query('SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = $1', [BASE_PRUEBAS]);
+      await admin.end();
+      await new Promise((ok) => setTimeout(ok, 200));
+    };
+    await pool.query('SELECT 1');
+    await cortar();
+    expect(perdidas[0]).toMatch(/^Se perdió una conexión con PostgreSQL/);
+    const cliente = await pool.connect();
+    await cliente.query('BEGIN');
+    await cortar();
+    await expect(cliente.query('SELECT 1')).rejects.toThrow();
+    cliente.release(true);
+    expect((await pool.query('SELECT 1 AS uno')).rows).toEqual([{ uno: 1 }]);
   });
 
   it('traduce los códigos de error reales (23505, 23503) a errores del dominio', async () => {
