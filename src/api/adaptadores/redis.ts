@@ -2,7 +2,9 @@
  * Estado vivo en Redis.
  *
  *   torre:latido:<botId>   JSON del último latido, con expiración (retención). Si un bot
- *                          se da de baja sin avisar, su rastro desaparece solo.
+ *                          se da de baja sin avisar, su rastro desaparece solo. Una parada
+ *                          ordenada (STOPPING) no expira: si se olvidara, el bot detenido
+ *                          pasaría a «nunca visto» y abriría una alerta falsa horas después.
  *   torre:instantanea      última instantánea completa (la recibe el tablero al conectar).
  *   torre:eventos          canal pub/sub que difunde instantáneas, alertas y eventos a
  *                          todas las réplicas de la API.
@@ -44,7 +46,10 @@ export class EstadoVivoRedis implements EstadoVivo {
   }
 
   async registrarLatido(latido: Latido): Promise<void> {
-    await this.#r.set(CLAVES.latido(latido.botId), JSON.stringify(latido), 'EX', this.#retencion);
+    const clave = CLAVES.latido(latido.botId);
+    const valor = JSON.stringify(latido);
+    if (latido.estado === 'STOPPING') await this.#r.set(clave, valor);
+    else await this.#r.set(clave, valor, 'EX', this.#retencion);
   }
 
   async ultimosLatidos(): Promise<Map<string, Latido>> {

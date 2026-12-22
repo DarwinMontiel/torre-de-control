@@ -1,6 +1,6 @@
 /** Consulta y reconocimiento de alertas. */
 import { Type } from 'typebox';
-import { reconocer } from '../../dominio/alertas.ts';
+import { ErrorTransicion, reconocer } from '../../dominio/alertas.ts';
 import type { AppTorre, DependenciasApp } from '../app.ts';
 import { Alerta, CodigoRegla, ErrorRespuesta, EstadoAlerta } from '../esquemas.ts';
 
@@ -62,6 +62,10 @@ export function rutasAlertas(app: AppTorre, deps: DependenciasApp): void {
       if (!alerta) return reply.code(404).send({ error: 'no_encontrado', mensaje: `No existe la alerta ${req.params.id}.` });
       const reconocida = reconocer(alerta, req.body.operador, deps.reloj.ahora());
       await deps.incidentes.guardar([reconocida]);
+      // El vigía pudo resolverla entre la lectura y la escritura: gana la resolución.
+      if ((await deps.incidentes.obtener(alerta.id))?.estado === 'resuelta') {
+        throw new ErrorTransicion(`La alerta ${alerta.id} se resolvió mientras la reconocías.`);
+      }
       await deps.estado.publicar({ tipo: 'alerta', motivo: 'reconocida', datos: reconocida });
       return reconocida;
     },
