@@ -169,7 +169,7 @@ function reglasDeBots(ctx: ContextoEvaluacion, cfg: ConfigReglas): Hallazgo[] {
       titulo: `${bot.alias} sin latido`,
       detalle: latido
         ? `Último latido hace ${segundos} s desde ${latido.hostname}; estaba ${latido.estado}${latido.tareaActual ? ` con la tarea ${latido.tareaActual}` : ''}.`
-        : `El bot ${bot.id} está en el catálogo pero nunca ha reportado.`,
+        : `El bot ${bot.id} está en el catálogo y la torre no conserva ningún latido suyo.`,
       valor: segundos,
     });
   }

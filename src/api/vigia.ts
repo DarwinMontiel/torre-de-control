@@ -6,8 +6,8 @@
  *   2. Lee las métricas de colas y las agrega al historial de tendencia.
  *   3. Evalúa las reglas con el catálogo y los últimos latidos.
  *   4. Concilia los hallazgos con las alertas vigentes y persiste los cambios.
- *   5. Envía avisos (abierta, escalada, resuelta) por todos los canales.
- *   6. Construye la instantánea, la guarda y la difunde por pub/sub.
+ *   5. Construye la instantánea, la guarda y la difunde por pub/sub.
+ *   6. Envía avisos (abierta, escalada, resuelta) por todos los canales, en paralelo.
  *
  * Toda la lógica de decisión vive en `src/dominio`; aquí solo se orquesta E/S.
  */
@@ -114,10 +114,6 @@ export class Vigia {
     for (const a of cambios.escaladas) log.warn({ alerta: a.clave, severidad: a.severidad }, `Alerta escalada: ${a.titulo}`);
     for (const a of cambios.resueltas) log.info({ alerta: a.clave }, `Alerta resuelta: ${a.titulo}`);
 
-    await this.#avisar(cambios.abiertas, 'abierta', ahora);
-    await this.#avisar(cambios.escaladas, 'escalada', ahora);
-    await this.#avisar(cambios.resueltas, 'resuelta', ahora);
-
     const [recientes, ultimosEventos] = await Promise.all([incidentes.listar({ limite: 60 }), eventos.recientes({ limite: 50 })]);
     const instantanea = construirInstantanea({
       ahora,
@@ -138,6 +134,12 @@ export class Vigia {
       for (const a of lista) await estado.publicar({ tipo: 'alerta', motivo, datos: a });
     }
     await estado.publicar({ tipo: 'instantanea', datos: instantanea });
+    // Al final y en paralelo: un webhook lento no debe retrasar el tablero ni agotar el candado.
+    await Promise.all([
+      this.#avisar(cambios.abiertas, 'abierta', ahora),
+      this.#avisar(cambios.escaladas, 'escalada', ahora),
+      this.#avisar(cambios.resueltas, 'resuelta', ahora),
+    ]);
     return { instantanea, cambios };
   }
 
@@ -176,15 +178,17 @@ export class Vigia {
   }
 
   async #avisar(alertas: readonly Alerta[], motivo: MotivoAviso, ahora: string): Promise<void> {
-    for (const alerta of alertas) {
-      const { asunto, cuerpo } = redactarAviso(alerta, motivo, ahora);
-      const resultados = await Promise.allSettled(
-        this.#d.notificadores.map((n) => n.enviar({ canal: n.canal, asunto, cuerpo, alertaId: alerta.id, enviadoEn: ahora })),
-      );
-      for (const r of resultados) {
-        if (r.status === 'rejected') this.#d.log.warn({ alerta: alerta.clave }, (r.reason as Error).message);
-      }
-    }
+    await Promise.all(
+      alertas.map(async (alerta) => {
+        const { asunto, cuerpo } = redactarAviso(alerta, motivo, ahora);
+        const resultados = await Promise.allSettled(
+          this.#d.notificadores.map((n) => n.enviar({ canal: n.canal, asunto, cuerpo, alertaId: alerta.id, enviadoEn: ahora })),
+        );
+        for (const r of resultados) {
+          if (r.status === 'rejected') this.#d.log.warn({ alerta: alerta.clave }, (r.reason as Error).message);
+        }
+      }),
+    );
   }
 }
 

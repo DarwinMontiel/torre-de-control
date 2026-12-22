@@ -87,6 +87,14 @@ describe('EstadoVivoRedis', () => {
     expect(ttl).toBeLessThanOrEqual(120);
   });
 
+  it('una parada ordenada no expira: el bot no vuelve como «nunca visto»', async () => {
+    const redis = nuevoRedis();
+    const estado = new EstadoVivoRedis({ cliente: redis, crearSuscriptor: nuevoRedis, retencionLatidoSeg: 120 });
+    await estado.registrarLatido(latido({ botId: 'bot-9' }));
+    await estado.registrarLatido(latido({ botId: 'bot-9', estado: 'STOPPING' }));
+    expect(await redis.ttl(CLAVES.latido('bot-9'))).toBe(-1);
+  });
+
   it('ignora mensajes malformados en el canal sin romper la suscripción', async () => {
     const redis = nuevoRedis();
     const estado = new EstadoVivoRedis({ cliente: redis, crearSuscriptor: nuevoRedis, retencionLatidoSeg: 120 });

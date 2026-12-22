@@ -2,14 +2,14 @@
  * Aplica las migraciones pendientes y termina. `npm run migrar`
  * Con `--sembrar` además carga el catálogo ficticio de Cobranzas Macondo si está vacío.
  */
-import pg from 'pg';
 import { leerConfig } from '../../config.ts';
 import { sembrarMacondo } from '../../semilla.ts';
 import { leerMigraciones, migrar } from './migrador.ts';
+import { crearPool } from './pool.ts';
 import { CatalogoPg } from './repositorios.ts';
 
 const config = leerConfig();
-const pool = new pg.Pool({ connectionString: config.databaseUrl, max: 2 });
+const pool = crearPool(config.databaseUrl, 2, (m) => console.error(m));
 try {
   const nuevas = await migrar(pool, await leerMigraciones(), (m) => console.info(m));
   console.info(nuevas.length ? `${nuevas.length} migración(es) aplicada(s).` : 'La base de datos ya estaba al día.');
