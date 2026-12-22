@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import uuid
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -86,6 +87,16 @@ class Evento:
         }
 
 
+def identificador(nombre: str) -> str:
+    """Adapta un nombre a los identificadores de la torre (minúsculas, dígitos, ``_ . -``).
+
+    Un ``worker_id`` de colmena-rpa parte del hostname, que en Windows va en mayúsculas
+    (``MAGDALENA-01-obrera-1``) y la torre lo rechazaría.
+    """
+    limpio = re.sub(r"[^a-z0-9_.-]+", "-", nombre.lower()).lstrip("_.-")
+    return limpio[:64] or "bot"
+
+
 class LatidoColmena(Protocol):
     """Forma del ``Heartbeat`` de colmena-rpa (``colmena_rpa.persistence.repository``)."""
 
@@ -118,7 +129,7 @@ def latido_desde_colmena(hb: LatidoColmena) -> Latido:
     llamar a ``ClienteTorre.latido(latido_desde_colmena(servicio.snapshot()))``.
     """
     return Latido(
-        bot_id=hb.worker_id,
+        bot_id=identificador(hb.worker_id),
         hostname=hb.hostname,
         plataforma=hb.platform,
         procesos=tuple(hb.processes),
