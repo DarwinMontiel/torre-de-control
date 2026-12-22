@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import io
 import logging
 import time
 from dataclasses import dataclass
@@ -19,6 +20,7 @@ from torre_sdk import (
     TipoEvento,
     latido_desde_colmena,
 )
+from torre_sdk.modelos import identificador
 
 INICIO = datetime(2026, 12, 1, 3, 0, tzinfo=UTC)
 
@@ -253,3 +255,46 @@ class TestReportador:
         assert tipos[0] == "inicio"
         assert tipos[-1] == "parada"
         assert r.bot_id == "bot-acuerdos-01"
+
+
+class TestRobustez:
+    def test_un_evento_invalido_no_bloquea_a_los_que_vienen_detras(self, torre: TorreFalsa) -> None:
+        cliente = ClienteTorre(torre.url, dormir=sin_espera, reintentos=0)
+        torre.respuestas = [503, 503, 400, 202, 400, 202]
+        cliente.evento("bot-1", TipoEvento.INFO, "bueno")  # 503: queda pendiente
+        cliente.evento("bot-1", TipoEvento.INFO, "malo")  # 503: queda pendiente
+        # El lote de tres se rechaza (400): va uno a uno y solo se descarta el segundo.
+        assert cliente.evento("bot-1", TipoEvento.INFO, "otro bueno") is True
+        assert cliente.eventos_pendientes == 0
+        assert [p.cuerpo["mensaje"] for p in torre.peticiones[-3:]] == ["bueno", "malo", "otro bueno"]
+
+    def test_si_la_torre_cae_a_mitad_no_se_descarta_nada_de_mas(self, torre: TorreFalsa) -> None:
+        cliente = ClienteTorre(torre.url, dormir=sin_espera, reintentos=0)
+        torre.respuestas = [503, 400, 202, 503]
+        cliente.evento("bot-1", TipoEvento.INFO, "uno")
+        assert cliente.evento("bot-1", TipoEvento.INFO, "dos") is False
+        assert cliente.eventos_pendientes == 1
+
+    @pytest.mark.parametrize("cuerpo", [b"<html>proxy</html>", b"[]"])
+    def test_una_respuesta_ilegible_no_tumba_al_bot(
+        self, cuerpo: bytes, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        class Respuesta(io.BytesIO):
+            pass
+
+        monkeypatch.setattr("urllib.request.urlopen", lambda *_a, **_k: Respuesta(cuerpo))
+        cliente = ClienteTorre("http://torre", dormir=sin_espera, reintentos=0)
+        assert cliente.latido(latido()) is None
+
+    def test_reiniciar_despues_de_detener_no_sigue_anunciando_la_parada(self, torre: TorreFalsa) -> None:
+        reportador = ReportadorLatidos(ClienteTorre(torre.url), "bot-1", ["p"], intervalo_seg=60)
+        reportador.iniciar()
+        reportador.detener()
+        reportador.iniciar()
+        assert reportador.instantanea().estado is EstadoBot.IDLE
+        reportador.detener()
+
+    def test_el_worker_id_de_windows_se_adapta_al_formato_de_la_torre(self) -> None:
+        assert identificador("MAGDALENA-01-obrera-1") == "magdalena-01-obrera-1"
+        assert identificador("SINÚ 03") == "sin-03"
+        assert identificador("___") == "bot"

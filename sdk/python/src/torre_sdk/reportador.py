@@ -125,6 +125,8 @@ class ReportadorLatidos:
         if self._hilo is not None:
             return
         self._parar.clear()
+        with self._candado:  # tras un detener() previo quedaría anunciando STOPPING
+            self._estado, self._tarea = EstadoBot.IDLE, None
         self._cliente.evento(
             self._bot_id, TipoEvento.INICIO, f"{self._bot_id} inició en {self._hostname} (v{self._version})."
         )
